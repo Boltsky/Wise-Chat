@@ -42,6 +42,7 @@ import com.rizzwise.app.domain.model.*
 import com.rizzwise.app.engine.ocr.MlKitOcrEngine
 import com.rizzwise.app.engine.provider.GenerateRepliesParams
 import com.rizzwise.app.engine.provider.GenerateStartersParams
+import com.rizzwise.app.engine.provider.RefineReplyParams
 import com.rizzwise.app.ui.theme.RizzWiseTheme
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
@@ -71,6 +72,8 @@ class OverlayService : Service() {
     private var currentContext by mutableStateOf<ConversationContext?>(null)
     private var suggestions by mutableStateOf<List<ReplySuggestion>>(emptyList())
     private var selectedStyle by mutableStateOf(ReplyStyle.CASUAL)
+    private var selectedLength by mutableStateOf(ReplyLength.SHORT)
+    private var selectedObjective by mutableStateOf<ConversationalObjective?>(null)
     private var errorMessage by mutableStateOf<String?>(null)
 
     // Starters & Pick-Up Lines State
@@ -96,6 +99,13 @@ class OverlayService : Service() {
                 initBubbleView()
                 initDismissTargetView()
                 listenToCaptureEvents()
+                val app = application as RizzWiseApp
+                serviceScope.launch {
+                    try {
+                        selectedStyle = app.preferencesManager.defaultStyle.first()
+                        selectedLength = app.preferencesManager.defaultLength.first()
+                    } catch (_: Exception) {}
+                }
             } else {
                 Toast.makeText(this, "Overlay permission not granted", Toast.LENGTH_SHORT).show()
                 stopSelf()
@@ -271,6 +281,8 @@ class OverlayService : Service() {
                     conversationContext = currentContext,
                     suggestions = suggestions,
                     selectedStyle = selectedStyle,
+                    selectedLength = selectedLength,
+                    selectedObjective = selectedObjective,
                     errorMessage = errorMessage,
                     selectedTab = selectedOverlayTab,
                     selectedStarterCategory = selectedStarterCategory,
@@ -315,6 +327,24 @@ class OverlayService : Service() {
                         if (currentContext != null) {
                             generateReplies()
                         }
+                    },
+                    onLengthSelected = { length ->
+                        selectedLength = length
+                        if (currentContext != null) {
+                            generateReplies()
+                        }
+                    },
+                    onObjectiveSelected = { objective ->
+                        selectedObjective = objective
+                        if (currentContext != null) {
+                            generateReplies()
+                        }
+                    },
+                    onRefineReply = { originalText, refinementType ->
+                        refineReply(originalText, refinementType)
+                    },
+                    onDragPanel = { _, dy ->
+                        movePanelBy(dy)
                     },
                     onSelectTargetMessage = { messageId ->
                         currentContext = currentContext?.withTarget(messageId)
@@ -526,8 +556,9 @@ class OverlayService : Service() {
                 styleOptions = StyleCustomization(
                     selectedStyle = selectedStyle,
                     intensity = ToneIntensity.BALANCED,
-                    length = ReplyLength.SHORT,
+                    length = selectedLength,
                     emojiUsage = EmojiUsage.OCCASIONAL,
+                    objective = selectedObjective,
                     language = "English"
                 )
             )
@@ -546,6 +577,43 @@ class OverlayService : Service() {
                 bubbleView?.visualState = BubbleVisualState.ERROR
             }
         }
+    }
+
+    private fun refineReply(originalText: String, refinementType: RefinementType) {
+        val context = currentContext ?: return
+        isGenerating = true
+        errorMessage = null
+        bubbleView?.visualState = BubbleVisualState.ANALYZING
+
+        serviceScope.launch {
+            val app = application as RizzWiseApp
+            val params = RefineReplyParams(
+                originalReply = originalText,
+                refinementType = refinementType,
+                conversationContext = context
+            )
+            val result = app.providerCoordinator.refineReply(params)
+            isGenerating = false
+
+            result.onSuccess { response ->
+                suggestions = response.suggestions
+                bubbleView?.visualState = BubbleVisualState.SUCCESS
+            }.onFailure { ex ->
+                errorMessage = ex.localizedMessage ?: "Failed to refine reply"
+                bubbleView?.visualState = BubbleVisualState.ERROR
+            }
+        }
+    }
+
+    private fun movePanelBy(dy: Float) {
+        val params = panelParams ?: return
+        val view = panelView ?: return
+        if (!isPanelOpen) return
+        val maxOffset = (resources.displayMetrics.heightPixels * 0.55f).toInt()
+        params.y = (params.y - dy.toInt()).coerceIn(0, maxOffset)
+        try {
+            windowManager.updateViewLayout(view, params)
+        } catch (_: Exception) {}
     }
 
     private fun selectStarterCategory(category: StarterCategory) {

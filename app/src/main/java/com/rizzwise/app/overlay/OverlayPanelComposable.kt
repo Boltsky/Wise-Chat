@@ -8,6 +8,7 @@ import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -24,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -32,6 +34,9 @@ import androidx.compose.ui.unit.sp
 import com.rizzwise.app.domain.model.ChatMessage
 import com.rizzwise.app.domain.model.ConversationContext
 import com.rizzwise.app.domain.model.ConversationStarter
+import com.rizzwise.app.domain.model.ConversationalObjective
+import com.rizzwise.app.domain.model.RefinementType
+import com.rizzwise.app.domain.model.ReplyLength
 import com.rizzwise.app.domain.model.ReplyStyle
 import com.rizzwise.app.domain.model.ReplySuggestion
 import com.rizzwise.app.domain.model.SenderRole
@@ -49,6 +54,8 @@ fun OverlayPanelContent(
     conversationContext: ConversationContext?,
     suggestions: List<ReplySuggestion>,
     selectedStyle: ReplyStyle,
+    selectedLength: ReplyLength = ReplyLength.SHORT,
+    selectedObjective: ConversationalObjective? = null,
     errorMessage: String?,
     selectedTab: OverlayTab = OverlayTab.REPLIES,
     selectedStarterCategory: StarterCategory = StarterCategory.SWEET_AWW,
@@ -63,6 +70,10 @@ fun OverlayPanelContent(
     onAnalyzeScreenClicked: () -> Unit,
     onRescanClicked: () -> Unit,
     onStyleSelected: (ReplyStyle) -> Unit,
+    onLengthSelected: (ReplyLength) -> Unit = {},
+    onObjectiveSelected: (ConversationalObjective?) -> Unit = {},
+    onRefineReply: (String, RefinementType) -> Unit = { _, _ -> },
+    onDragPanel: (Float, Float) -> Unit = { _, _ -> },
     onSelectTargetMessage: (String) -> Unit,
     onSelectTargetStreak: () -> Unit = {},
     onTargetMessageChanged: (String) -> Unit,
@@ -79,6 +90,8 @@ fun OverlayPanelContent(
     var isMessagePickerExpanded by remember { mutableStateOf(false) }
     var isEditingTarget by remember { mutableStateOf(false) }
     var editedText by remember { mutableStateOf("") }
+    var isObjectiveMenuExpanded by remember { mutableStateOf(false) }
+    var refineMenuForId by remember { mutableStateOf<String?>(null) }
 
     val scrollState = rememberScrollState()
 
@@ -109,9 +122,36 @@ fun OverlayPanelContent(
                 .verticalScroll(scrollState)
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
-            // --- HEADER BAR ---
+            // --- DRAG HANDLE & HEADER BAR ---
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            onDragPanel(dragAmount.x, dragAmount.y)
+                        }
+                    }
+                    .padding(bottom = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(MaterialTheme.colorScheme.outlineVariant)
+                )
+            }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            onDragPanel(dragAmount.x, dragAmount.y)
+                        }
+                    },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -833,6 +873,85 @@ fun OverlayPanelContent(
                     }
                 }
 
+                Spacer(modifier = Modifier.height(6.dp))
+
+                // --- REPLY LENGTH SELECTOR ---
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    item {
+                        Text(
+                            text = "Length:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(end = 2.dp)
+                        )
+                    }
+                    items(ReplyLength.entries) { lengthOption ->
+                        FilterChip(
+                            selected = lengthOption == selectedLength,
+                            onClick = { onLengthSelected(lengthOption) },
+                            label = { Text(lengthOption.label, fontSize = 11.sp) }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                // --- CONVERSATION OBJECTIVE SELECTOR ---
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    FilterChip(
+                        selected = selectedObjective != null,
+                        onClick = { isObjectiveMenuExpanded = true },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.TrackChanges,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.ArrowDropDown,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = "Objective: ${selectedObjective?.title ?: "Auto"}",
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
+
+                    DropdownMenu(
+                        expanded = isObjectiveMenuExpanded,
+                        onDismissRequest = { isObjectiveMenuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Auto (No specific objective)") },
+                            onClick = {
+                                isObjectiveMenuExpanded = false
+                                onObjectiveSelected(null)
+                            }
+                        )
+                        ConversationalObjective.entries.forEach { obj ->
+                            DropdownMenuItem(
+                                text = { Text(obj.title) },
+                                onClick = {
+                                    isObjectiveMenuExpanded = false
+                                    onObjectiveSelected(obj)
+                                }
+                            )
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(10.dp))
 
                 // --- REPLIES SECTION ---
@@ -920,27 +1039,65 @@ fun OverlayPanelContent(
                                         }
                                     }
 
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
 
-                                    FilledTonalButton(
-                                        onClick = {
-                                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                            val clip = ClipData.newPlainText("RizzWise Reply", suggestion.text)
-                                            clipboard.setPrimaryClip(clip)
-                                            copiedSuggestionId = suggestion.id
-                                            onCopySuggestion?.invoke(suggestion)
-                                            Toast.makeText(context, "Reply copied! Ready to paste.", Toast.LENGTH_SHORT).show()
-                                        },
-                                        shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                    Column(
+                                        horizontalAlignment = Alignment.End,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
-                                            contentDescription = "Copy",
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(if (isCopied) "Copied" else "Copy", fontSize = 12.sp)
+                                        FilledTonalButton(
+                                            onClick = {
+                                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                val clip = ClipData.newPlainText("RizzWise Reply", suggestion.text)
+                                                clipboard.setPrimaryClip(clip)
+                                                copiedSuggestionId = suggestion.id
+                                                onCopySuggestion?.invoke(suggestion)
+                                                Toast.makeText(context, "Reply copied! Ready to paste.", Toast.LENGTH_SHORT).show()
+                                            },
+                                            shape = RoundedCornerShape(8.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            modifier = Modifier.height(32.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
+                                                contentDescription = "Copy",
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(if (isCopied) "Copied" else "Copy", fontSize = 11.sp)
+                                        }
+
+                                        Box {
+                                            OutlinedButton(
+                                                onClick = { refineMenuForId = suggestion.id },
+                                                shape = RoundedCornerShape(8.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(30.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Tune,
+                                                    contentDescription = "Refine",
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("Refine", fontSize = 11.sp)
+                                            }
+
+                                            DropdownMenu(
+                                                expanded = refineMenuForId == suggestion.id,
+                                                onDismissRequest = { refineMenuForId = null }
+                                            ) {
+                                                RefinementType.entries.forEach { refineType ->
+                                                    DropdownMenuItem(
+                                                        text = { Text(refineType.label, fontSize = 13.sp) },
+                                                        onClick = {
+                                                            refineMenuForId = null
+                                                            onRefineReply(suggestion.text, refineType)
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

@@ -1,13 +1,13 @@
 {
-  "versionCode": 9,
-  "versionName": "1.6.1",
-  "commitSha": "c58f5d2",
-  "releaseTitle": "v1.6.1 - Vercel Release Hub Update Source",
-  "releaseNotes": "• Switched primary update hub to https://boltsky-release-hub.vercel.app\n• Preserved Edge CDN and GitHub Releases as automatic fallbacks",
+  "versionCode": 10,
+  "versionName": "1.6.2",
+  "commitSha": "3844615",
+  "releaseTitle": "v1.6.2 - Draggable Overlay Popup with Length, Objective & Refine Controls",
+  "releaseNotes": "• Added Reply Length selector (Very Short, Short, Medium, Detailed) directly inside the floating popup\n• Added Conversation Objective selector (Auto, Keep going, Spark chemistry, Make them laugh, etc.) inside the popup\n• Added per-reply Refine menu (Shorter, Flirtier, Humor, More natural, Add question, etc.) on every reply card\n• Added draggable header & handle on the popup so you can reposition it anywhere on screen",
   "downloadUrl": "https://boltsky-release-hub.vercel.app/releases/rizzwise/rizzwise-release.apk",
   "backupDownloadUrl": "https://github.com/Boltsky/Wise-Chat/raw/main/apk/rizzwise-release.apk",
   "githubReleaseUrl": "https://github.com/Boltsky/Wise-Chat",
   "forceUpdate": false,
   "minSupportedVersionCode": 1,
-  "publishedAt": "2026-11-27T11:40:00Z"
+  "publishedAt": "2026-11-30T15:00:00Z"
 }
