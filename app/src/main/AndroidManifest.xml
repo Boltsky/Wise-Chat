@@ -71,11 +71,13 @@
             </intent-filter>
         </activity>
 
-        <!-- MediaProjection consent helper activity -->
+        <!-- MediaProjection consent helper activity (isolated taskAffinity so it never brings MainActivity to foreground) -->
         <activity
             android:name=".capture.ScreenCapturePermissionActivity"
             android:exported="false"
             android:excludeFromRecents="true"
+            android:taskAffinity="com.rizzwise.app.capture"
+            android:launchMode="singleInstance"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 

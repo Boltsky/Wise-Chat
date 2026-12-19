@@ -1,13 +1,13 @@
 {
-  "versionCode": 12,
-  "versionName": "1.7.1",
-  "commitSha": "c8518e8",
-  "releaseTitle": "v1.7.1 - Simplified Google/API Key Connect Dialog & API Key Deletion Fix",
-  "releaseNotes": "• Fixed API key deletion: clearing or deleting an API key now properly removes it from encrypted storage\n• Added 1-tap 'Delete Key' and 'Delete Saved API Key' buttons in AI Accounts & BYOK\n• Simplified Connect Google Gemini dialog into a clean 2-tab switcher (Google Account | API Key)\n• Replaced raw UNREGISTERED_ON_API_CONSOLE error with automatic Browser OAuth fallback & guided Client ID setup",
+  "versionCode": 13,
+  "versionName": "1.7.2",
+  "commitSha": "0c2559c",
+  "releaseTitle": "v1.7.2 - Built-in Google OAuth Client ID & Seamless Overlay Capture",
+  "releaseNotes": "• Baked in Google OAuth Client ID so 1-tap Google Sign-In & Browser OAuth work out of the box\n• Isolated screen capture permission activity so tapping the floating bubble stays inside your chat app instead of pulling RizzWise to the foreground",
   "downloadUrl": "https://boltsky-release-hub.vercel.app/releases/rizzwise/rizzwise-release.apk",
   "backupDownloadUrl": "https://github.com/Boltsky/Wise-Chat/raw/main/apk/rizzwise-release.apk",
   "githubReleaseUrl": "https://github.com/Boltsky/Wise-Chat",
   "forceUpdate": false,
   "minSupportedVersionCode": 1,
-  "publishedAt": "2026-12-19T06:45:00Z"
+  "publishedAt": "2026-12-19T08:25:00Z"
 }

@@ -22,12 +22,13 @@ android {
         applicationId = "com.rizzwise.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.7.1"
+        versionCode = 13
+        versionName = "1.7.2"
 
         buildConfigField("String", "GIT_COMMIT_HASH", "\"${getGitCommitHash()}\"")
         buildConfigField("Long", "BUILD_TIME", "${System.currentTimeMillis()}L")
-        val googleOauthClientId = (project.findProperty("GOOGLE_OAUTH_CLIENT_ID") as? String) ?: ""
+        val googleOauthClientId = (project.findProperty("GOOGLE_OAUTH_CLIENT_ID") as? String)
+            ?: "490650332040-p7voc4mlc69r5l2ctjlgufrg07j7uq53.apps.googleusercontent.com"
         buildConfigField("String", "GOOGLE_OAUTH_CLIENT_ID", "\"$googleOauthClientId\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
