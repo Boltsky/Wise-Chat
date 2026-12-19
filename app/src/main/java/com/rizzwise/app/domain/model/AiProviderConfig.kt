@@ -9,6 +9,7 @@ enum class ProviderType(val displayName: String, val defaultBaseUrl: String, val
 }
 
 enum class AuthMode(val label: String) {
+    GOOGLE_OAUTH("Google Account (OAuth)"),
     SERVICE_ACCOUNT("Account Sign-In / Service Account"),
     BYOK("Manual API Key (BYOK)")
 }
@@ -27,6 +28,8 @@ data class AiProviderConfig(
     val accountEmail: String? = null,
     val serviceAccountJson: String? = null,
     val isConnected: Boolean = false,
+    val hasGoogleOAuth: Boolean = false,
+    val oauthExpiresAtMs: Long = 0L,
     val customBodyTemplate: String = DEFAULT_CUSTOM_TEMPLATE,
     val customResponsePath: String = "suggestions", // or "choices[0].message.content"
     val customHeaders: Map<String, String> = emptyMap()

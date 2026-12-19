@@ -2,6 +2,9 @@ package com.rizzwise.app.ui.screens.providers
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -26,20 +29,27 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rizzwise.app.data.security.GoogleOAuthTokens
 import com.rizzwise.app.domain.model.AiProviderConfig
 import com.rizzwise.app.domain.model.AuthMode
 import com.rizzwise.app.domain.model.ProviderTestResult
 import com.rizzwise.app.domain.model.ProviderType
+import com.rizzwise.app.engine.auth.NativeAuthStep
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProviderConfigScreen(
     providers: List<AiProviderConfig>,
+    initialOAuthClientId: String = "",
     onSaveProvider: (AiProviderConfig) -> Unit,
     onSetDefaultProvider: (String) -> Unit,
     onDeleteProvider: (String) -> Unit,
     onTestConnection: suspend (AiProviderConfig) -> ProviderTestResult,
+    onRequestNativeGoogleSignIn: suspend (String) -> NativeAuthStep = { NativeAuthStep.Error("Unavailable") },
+    onHandleNativeGoogleResult: suspend (String, Intent?) -> Result<GoogleOAuthTokens> = { _, _ -> Result.failure(IllegalStateException("Unavailable")) },
+    onLaunchBrowserGoogleOAuth: (String, String) -> Result<Unit> = { _, _ -> Result.failure(IllegalStateException("Unavailable")) },
+    onSignOutGoogle: (String) -> Unit = {},
     onNavigateBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -213,10 +223,18 @@ fun ProviderConfigScreen(
                                                 }
                                             }
 
+                                            val statusText = when {
+                                                config.hasGoogleOAuth && config.apiKey.isNotBlank() ->
+                                                    "Google (${config.accountEmail ?: "Signed In"}) + API Key Failover"
+                                                config.hasGoogleOAuth ->
+                                                    "Google Account (${config.accountEmail ?: "Signed In"})"
+                                                isConnected -> "Connected (${config.model})"
+                                                else -> "Not connected"
+                                            }
                                             Text(
-                                                text = if (isConnected) "Connected (${config.model})" else "Not connected",
+                                                text = statusText,
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = if (isConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                                color = if (isConnected || config.hasGoogleOAuth) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                                             )
                                         }
                                     }
@@ -402,10 +420,27 @@ fun ProviderConfigScreen(
     // Connect Service Account Modal Dialog
     if (connectingProvider != null) {
         val target = connectingProvider!!
-        var apiKeyOrToken by remember { mutableStateOf(target.apiKey) }
-        var accountEmail by remember { mutableStateOf(target.accountEmail ?: "") }
+        var apiKeyOrToken by remember(target.id) { mutableStateOf(target.apiKey) }
+        var accountEmail by remember(target.id) { mutableStateOf(target.accountEmail ?: "") }
+        var oauthClientId by remember(target.id) { mutableStateOf(initialOAuthClientId) }
+        var showBrowserPkce by remember(target.id) { mutableStateOf(false) }
         var isVerifying by remember { mutableStateOf(false) }
         var connectionError by remember { mutableStateOf<String?>(null) }
+
+        val googleAuthLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.StartIntentSenderForResult()
+        ) { activityResult ->
+            isVerifying = true
+            coroutineScope.launch {
+                val res = onHandleNativeGoogleResult(target.id, activityResult.data)
+                isVerifying = false
+                res.onSuccess {
+                    connectingProvider = null
+                }.onFailure { ex ->
+                    connectionError = ex.localizedMessage ?: "Google Sign-In failed."
+                }
+            }
+        }
 
         val portalUrl = when (target.type) {
             ProviderType.GEMINI -> "https://aistudio.google.com/app/apikey"
@@ -422,10 +457,130 @@ fun ProviderConfigScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (target.type == ProviderType.GEMINI) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = if (target.hasGoogleOAuth) {
+                                        "Google Account: ${target.accountEmail ?: "Signed In"}"
+                                    } else {
+                                        "Sign in with Google Account"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "Use your Google account for Gemini AI generations—or keep both Google Sign-In and an API key for automatic 429 quota failover.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            isVerifying = true
+                                            connectionError = null
+                                            coroutineScope.launch {
+                                                when (val step = onRequestNativeGoogleSignIn(target.id)) {
+                                                    is NativeAuthStep.Success -> {
+                                                        isVerifying = false
+                                                        connectingProvider = null
+                                                    }
+                                                    is NativeAuthStep.NeedsResolution -> {
+                                                        isVerifying = false
+                                                        val req = IntentSenderRequest.Builder(step.pendingIntent.intentSender).build()
+                                                        googleAuthLauncher.launch(req)
+                                                    }
+                                                    is NativeAuthStep.Error -> {
+                                                        isVerifying = false
+                                                        showBrowserPkce = true
+                                                        connectionError = step.message
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        enabled = !isVerifying,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Default.AccountCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(if (target.hasGoogleOAuth) "Switch Google" else "Sign in with Google", fontSize = 12.sp)
+                                    }
+
+                                    if (target.hasGoogleOAuth) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                onSignOutGoogle(target.id)
+                                                connectingProvider = null
+                                            },
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Text("Sign Out", fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+
+                                TextButton(
+                                    onClick = { showBrowserPkce = !showBrowserPkce },
+                                    contentPadding = PaddingValues(0.dp)
+                                ) {
+                                    Text(
+                                        text = if (showBrowserPkce) "Hide Browser OAuth (PKCE)" else "Use Browser OAuth (Custom Client ID)",
+                                        fontSize = 11.sp
+                                    )
+                                }
+
+                                if (showBrowserPkce) {
+                                    OutlinedTextField(
+                                        value = oauthClientId,
+                                        onValueChange = { oauthClientId = it },
+                                        label = { Text("Google OAuth Client ID") },
+                                        placeholder = { Text("xxxx.apps.googleusercontent.com") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    OutlinedButton(
+                                        onClick = {
+                                            connectionError = null
+                                            val launchRes = onLaunchBrowserGoogleOAuth(target.id, oauthClientId)
+                                            launchRes.onFailure { ex ->
+                                                connectionError = ex.localizedMessage ?: "Unable to open Google sign-in"
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Sign in via Browser (PKCE)", fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider()
+                    }
+
                     Text(
-                        text = "Sign in or authenticate with your ${target.name} account to enable intelligent reply generation.",
+                        text = if (target.type == ProviderType.GEMINI) {
+                            "Optional Backup API Key (used if Google quota hits 429 or instead of Google Sign-In):"
+                        } else {
+                            "Sign in or authenticate with your ${target.name} account to enable intelligent reply generation."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

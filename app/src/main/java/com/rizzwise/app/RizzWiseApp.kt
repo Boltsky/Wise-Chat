@@ -16,6 +16,7 @@ import com.rizzwise.app.data.repository.ProviderRepository
 import com.rizzwise.app.data.repository.StyleRepository
 import com.rizzwise.app.data.repository.UpdateRepository
 import com.rizzwise.app.data.security.SecureCredentialStorage
+import com.rizzwise.app.engine.auth.GoogleAuthManager
 import com.rizzwise.app.engine.provider.ProviderCoordinator
 
 class RizzWiseApp : Application(), LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
@@ -38,8 +39,9 @@ class RizzWiseApp : Application(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     val providerRepository by lazy { ProviderRepository(preferencesManager, secureStorage) }
     val styleRepository by lazy { StyleRepository(preferencesManager) }
     val updateRepository by lazy { UpdateRepository(preferencesManager) }
+    val googleAuthManager by lazy { GoogleAuthManager(this, secureStorage) }
 
-    val providerCoordinator by lazy { ProviderCoordinator(providerRepository) }
+    val providerCoordinator by lazy { ProviderCoordinator(providerRepository, googleAuthManager) }
 
     override fun onCreate() {
         super.onCreate()

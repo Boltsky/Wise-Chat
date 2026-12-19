@@ -64,6 +64,9 @@ class ProviderRepository(
                             AuthMode.BYOK
                         }
 
+                        val oauthTokens = secureStorage.getGoogleOAuthTokens(dto.id)
+                        val hasOAuth = oauthTokens != null && oauthTokens.accessToken.isNotBlank()
+
                         AiProviderConfig(
                             id = dto.id,
                             type = providerType,
@@ -77,8 +80,10 @@ class ProviderRepository(
                             customBodyTemplate = dto.customBodyTemplate,
                             customResponsePath = dto.customResponsePath,
                             authMode = authMode,
-                            accountEmail = dto.accountEmail,
-                            isConnected = dto.isConnected ?: (key.isNotBlank())
+                            accountEmail = dto.accountEmail ?: oauthTokens?.accountEmail,
+                            isConnected = dto.isConnected ?: (key.isNotBlank() || hasOAuth),
+                            hasGoogleOAuth = hasOAuth,
+                            oauthExpiresAtMs = oauthTokens?.expiresAtMs ?: 0L
                         )
                     }
                 }
@@ -129,6 +134,7 @@ class ProviderRepository(
 
     suspend fun deleteProvider(id: String) {
         secureStorage.removeApiKey(id)
+        secureStorage.clearGoogleOAuthTokens(id)
         val current = getProviders().filterNot { it.id == id }.toMutableList()
         if (current.none { it.isDefault } && current.isNotEmpty()) {
             current[0] = current[0].copy(isDefault = true)

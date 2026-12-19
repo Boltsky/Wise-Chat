@@ -18,20 +18,110 @@ class GeminiProvider(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(config.timeoutSeconds.toLong(), TimeUnit.SECONDS)
         .readTimeout(config.timeoutSeconds.toLong(), TimeUnit.SECONDS)
-        .build()
+        .build(),
+    private val oauthTokenProvider: (suspend (forceRefresh: Boolean) -> String?)? = null
 ) : AiProvider {
 
     private val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
 
+    private enum class ResolvedAuthKind { OAUTH_BEARER, API_KEY }
+    private data class ResolvedAuth(val kind: ResolvedAuthKind, val credential: String)
+
+    private suspend fun resolveAuth(forceRefreshOAuth: Boolean = false): Result<ResolvedAuth> {
+        if (config.authMode == AuthMode.GOOGLE_OAUTH) {
+            val token = oauthTokenProvider?.invoke(forceRefreshOAuth)
+            if (!token.isNullOrBlank()) {
+                return Result.success(ResolvedAuth(ResolvedAuthKind.OAUTH_BEARER, token))
+            }
+            if (config.apiKey.isNotBlank()) {
+                return Result.success(ResolvedAuth(ResolvedAuthKind.API_KEY, config.apiKey.trim()))
+            }
+            return Result.failure(
+                SecurityException("Google Account session expired. Please sign in again in Settings -> AI Accounts.")
+            )
+        }
+
+        if (config.apiKey.isNotBlank()) {
+            return Result.success(ResolvedAuth(ResolvedAuthKind.API_KEY, config.apiKey.trim()))
+        }
+        val fallbackToken = oauthTokenProvider?.invoke(forceRefreshOAuth)
+        if (!fallbackToken.isNullOrBlank()) {
+            return Result.success(ResolvedAuth(ResolvedAuthKind.OAUTH_BEARER, fallbackToken))
+        }
+        return Result.failure(
+            IllegalStateException("Gemini API key or Google Account sign-in is missing. Configure one in Settings -> AI Accounts.")
+        )
+    }
+
+    private fun buildRequest(
+        modelPath: String,
+        auth: ResolvedAuth,
+        payloadJson: JSONObject? = null
+    ): Request {
+        val base = config.baseUrl.trimEnd('/')
+        val url = when (auth.kind) {
+            ResolvedAuthKind.OAUTH_BEARER -> "$base/v1beta/models/$modelPath"
+            ResolvedAuthKind.API_KEY -> "$base/v1beta/models/$modelPath?key=${auth.credential}"
+        }
+        val builder = Request.Builder().url(url)
+        when (auth.kind) {
+            ResolvedAuthKind.OAUTH_BEARER -> builder.addHeader("Authorization", "Bearer ${auth.credential}")
+            ResolvedAuthKind.API_KEY -> builder.addHeader("x-goog-api-key", auth.credential)
+        }
+        if (payloadJson != null) {
+            builder.post(payloadJson.toString().toRequestBody("application/json".toMediaType()))
+        } else {
+            builder.get()
+        }
+        return builder.build()
+    }
+
+    /**
+     * Executes a Gemini HTTP call with automatic OAuth token refresh on 401
+     * and fallback to `gemini-flash-lite-latest` on 404.
+     */
+    private suspend fun executeGeminiCall(
+        suffix: String,
+        payloadJson: JSONObject? = null
+    ): Result<Pair<String, String>> {
+        var auth = resolveAuth(false).getOrElse { return Result.failure(it) }
+        var targetModel = config.model
+        var request = buildRequest("$targetModel$suffix", auth, payloadJson)
+        var response = client.newCall(request).execute()
+        var body = response.body?.string() ?: ""
+
+        // Refresh expired Google OAuth token once on 401
+        if (!response.isSuccessful && response.code == 401 && auth.kind == ResolvedAuthKind.OAUTH_BEARER) {
+            response.close()
+            val refreshed = resolveAuth(true).getOrNull()
+            if (refreshed != null && refreshed.credential != auth.credential) {
+                auth = refreshed
+                request = buildRequest("$targetModel$suffix", auth, payloadJson)
+                response = client.newCall(request).execute()
+                body = response.body?.string() ?: ""
+            }
+        }
+
+        // Automatic fallback for deprecated or unavailable models
+        if (!response.isSuccessful && response.code == 404 && targetModel != "gemini-flash-lite-latest") {
+            response.close()
+            targetModel = "gemini-flash-lite-latest"
+            request = buildRequest("$targetModel$suffix", auth, payloadJson)
+            response = client.newCall(request).execute()
+            body = response.body?.string() ?: ""
+        }
+
+        response.use { resp ->
+            if (!resp.isSuccessful) {
+                return Result.failure(parseHttpError(resp.code, body, "Google Gemini"))
+            }
+            return Result.success(targetModel to body)
+        }
+    }
+
     override suspend fun generateReplies(params: GenerateRepliesParams): Result<ReplyGenerationResponse> =
         withContext(Dispatchers.IO) {
             try {
-                if (config.apiKey.isBlank()) {
-                    return@withContext Result.failure(
-                        IllegalStateException("Gemini API key is missing. Please add your API key in Settings -> AI Providers.")
-                    )
-                }
-
                 val systemPrompt = PromptBuilder.buildSystemInstruction(params.styleOptions, params.customPreset)
                 val userContent = PromptBuilder.buildUserMessage(params.conversationContext)
 
@@ -62,40 +152,9 @@ class GeminiProvider(
                     })
                 }
 
-                var targetModel = config.model
-                var url = "${config.baseUrl}/v1beta/models/$targetModel:generateContent?key=${config.apiKey}"
-                var request = Request.Builder()
-                    .url(url)
-                    .addHeader("x-goog-api-key", config.apiKey)
-                    .post(requestJson.toString().toRequestBody("application/json".toMediaType()))
-                    .build()
-
-                var response = client.newCall(request).execute()
-                var body = response.body?.string() ?: ""
-
-                // Automatic fallback for deprecated or unavailable models (e.g. gemini-1.5-flash / gemini-2.0-flash)
-                if (!response.isSuccessful && response.code == 404 && targetModel != "gemini-flash-lite-latest") {
-                    response.close()
-                    targetModel = "gemini-flash-lite-latest"
-                    url = "${config.baseUrl}/v1beta/models/$targetModel:generateContent?key=${config.apiKey}"
-                    request = Request.Builder()
-                        .url(url)
-                        .addHeader("x-goog-api-key", config.apiKey)
-                        .post(requestJson.toString().toRequestBody("application/json".toMediaType()))
-                        .build()
-                    response = client.newCall(request).execute()
-                    body = response.body?.string() ?: ""
-                }
-
-                response.use {
-                    if (!response.isSuccessful) {
-                        return@withContext Result.failure(
-                            parseHttpError(response.code, body, "Google Gemini")
-                        )
-                    }
-
-                    val parsed = parseGeminiResponse(body, params.styleOptions.selectedStyle)
-                    Result.success(parsed)
+                val callResult = executeGeminiCall(":generateContent", requestJson)
+                callResult.map { (_, body) ->
+                    parseGeminiResponse(body, params.styleOptions.selectedStyle)
                 }
             } catch (e: Exception) {
                 Result.failure(e)
@@ -105,10 +164,6 @@ class GeminiProvider(
     override suspend fun refineReply(params: RefineReplyParams): Result<ReplyGenerationResponse> =
         withContext(Dispatchers.IO) {
             try {
-                if (config.apiKey.isBlank()) {
-                    return@withContext Result.failure(IllegalStateException("Gemini API key is missing."))
-                }
-
                 val prompt = PromptBuilder.buildRefinementPrompt(
                     originalReply = params.originalReply,
                     refinementType = params.refinementType,
@@ -129,19 +184,9 @@ class GeminiProvider(
                     })
                 }
 
-                val url = "${config.baseUrl}/v1beta/models/${config.model}:generateContent?key=${config.apiKey}"
-                val request = Request.Builder()
-                    .url(url)
-                    .post(requestJson.toString().toRequestBody("application/json".toMediaType()))
-                    .build()
-
-                client.newCall(request).execute().use { response ->
-                    val body = response.body?.string() ?: ""
-                    if (!response.isSuccessful) {
-                        return@withContext Result.failure(parseHttpError(response.code, body, "Google Gemini"))
-                    }
-                    val parsed = parseGeminiResponse(body, ReplyStyle.CASUAL)
-                    Result.success(parsed)
+                val callResult = executeGeminiCall(":generateContent", requestJson)
+                callResult.map { (_, body) ->
+                    parseGeminiResponse(body, ReplyStyle.CASUAL)
                 }
             } catch (e: Exception) {
                 Result.failure(e)
@@ -151,12 +196,6 @@ class GeminiProvider(
     override suspend fun generateConversationStarters(params: GenerateStartersParams): Result<List<ConversationStarter>> =
         withContext(Dispatchers.IO) {
             try {
-                if (config.apiKey.isBlank()) {
-                    return@withContext Result.failure(
-                        IllegalStateException("Gemini API key is missing. Please add your API key in Settings -> AI Providers.")
-                    )
-                }
-
                 val systemPrompt = PromptBuilder.buildStartersSystemInstruction(params.category, params.language)
                 val userContent = PromptBuilder.buildStartersUserMessage(params.category, params.profileOrTopic)
 
@@ -176,40 +215,12 @@ class GeminiProvider(
                     })
                 }
 
-                var targetModel = config.model
-                var url = "${config.baseUrl}/v1beta/models/$targetModel:generateContent?key=${config.apiKey}"
-                var request = Request.Builder()
-                    .url(url)
-                    .addHeader("x-goog-api-key", config.apiKey)
-                    .post(requestJson.toString().toRequestBody("application/json".toMediaType()))
-                    .build()
-
-                var response = client.newCall(request).execute()
-                var body = response.body?.string() ?: ""
-
-                if (!response.isSuccessful && response.code == 404 && targetModel != "gemini-flash-lite-latest") {
-                    response.close()
-                    targetModel = "gemini-flash-lite-latest"
-                    url = "${config.baseUrl}/v1beta/models/$targetModel:generateContent?key=${config.apiKey}"
-                    request = Request.Builder()
-                        .url(url)
-                        .addHeader("x-goog-api-key", config.apiKey)
-                        .post(requestJson.toString().toRequestBody("application/json".toMediaType()))
-                        .build()
-                    response = client.newCall(request).execute()
-                    body = response.body?.string() ?: ""
-                }
-
-                response.use {
-                    if (!response.isSuccessful) {
-                        return@withContext Result.failure(parseHttpError(response.code, body, "Google Gemini"))
-                    }
-
+                val callResult = executeGeminiCall(":generateContent", requestJson)
+                callResult.map { (_, body) ->
                     val root = JSONObject(body)
                     val candidates = root.optJSONArray("candidates")
                     val rawText = candidates?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)?.optString("text") ?: ""
-                    val starters = StartersJsonParser.parse(rawText, params.category)
-                    Result.success(starters)
+                    StartersJsonParser.parse(rawText, params.category)
                 }
             } catch (e: Exception) {
                 Result.failure(e)
@@ -219,34 +230,10 @@ class GeminiProvider(
     override suspend fun testConnection(): ProviderTestResult = withContext(Dispatchers.IO) {
         val startTime = System.currentTimeMillis()
         try {
-            if (config.apiKey.isBlank()) {
-                return@withContext ProviderTestResult(false, 0, "API key is empty")
-            }
-
-            var targetModel = config.model
-            var url = "${config.baseUrl}/v1beta/models/$targetModel?key=${config.apiKey}"
-            var request = Request.Builder()
-                .url(url)
-                .addHeader("x-goog-api-key", config.apiKey)
-                .get()
-                .build()
-
-            var response = client.newCall(request).execute()
-            if (!response.isSuccessful && response.code == 404 && targetModel != "gemini-flash-lite-latest") {
-                response.close()
-                targetModel = "gemini-flash-lite-latest"
-                url = "${config.baseUrl}/v1beta/models/$targetModel?key=${config.apiKey}"
-                request = Request.Builder()
-                    .url(url)
-                    .addHeader("x-goog-api-key", config.apiKey)
-                    .get()
-                    .build()
-                response = client.newCall(request).execute()
-            }
-
-            response.use { resp ->
-                val elapsed = System.currentTimeMillis() - startTime
-                if (resp.isSuccessful) {
+            val callResult = executeGeminiCall("", null)
+            val elapsed = System.currentTimeMillis() - startTime
+            callResult.fold(
+                onSuccess = { (targetModel, _) ->
                     ProviderTestResult(
                         isSuccess = true,
                         responseTimeMs = elapsed,
@@ -260,15 +247,15 @@ class GeminiProvider(
                             "gemini-2.5-flash"
                         )
                     )
-                } else {
-                    val body = resp.body?.string() ?: ""
+                },
+                onFailure = { ex ->
                     ProviderTestResult(
                         isSuccess = false,
                         responseTimeMs = elapsed,
-                        message = parseHttpError(resp.code, body, "Google Gemini").message ?: "Connection failed"
+                        message = ex.message ?: "Connection failed"
                     )
                 }
-            }
+            )
         } catch (e: Exception) {
             ProviderTestResult(false, 0, e.localizedMessage ?: "Network error connecting to Gemini")
         }

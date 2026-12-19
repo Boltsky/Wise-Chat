@@ -17,6 +17,8 @@ moshi = "1.15.2"
 datastore = "1.1.2"
 securityCrypto = "1.1.0-alpha06"
 mlkitTextRecognition = "19.0.1"
+playServicesAuth = "21.3.0"
+browser = "1.8.0"
 coil = "2.7.0"
 
 [libraries]
@@ -46,8 +48,10 @@ androidx-room-runtime = { group = "androidx.room", name = "room-runtime", versio
 androidx-room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = "room" }
 androidx-room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
 
-# ML Kit OCR
+# ML Kit OCR & Google Sign-In
 play-services-mlkit-text-recognition = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition", version.ref = "mlkitTextRecognition" }
+play-services-auth = { group = "com.google.android.gms", name = "play-services-auth", version.ref = "playServicesAuth" }
+androidx-browser = { group = "androidx.browser", name = "browser", version.ref = "browser" }
 
 # Networking & JSON
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }

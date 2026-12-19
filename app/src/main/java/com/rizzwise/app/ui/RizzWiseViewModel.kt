@@ -102,6 +102,101 @@ class RizzWiseViewModel(application: Application) : AndroidViewModel(application
         observeActiveProvider()
         observeUpdatePreferences()
         checkAutoUpdateOnStartup()
+        observeGoogleOAuthEvents()
+    }
+
+    private fun observeGoogleOAuthEvents() {
+        viewModelScope.launch {
+            app.googleAuthManager.oauthEvents.collect { result ->
+                result.onSuccess { (providerId, tokens) ->
+                    applyGoogleOAuthTokensToProvider(providerId, tokens)
+                }.onFailure { ex ->
+                    _uiState.update {
+                        it.copy(errorMessage = ex.localizedMessage ?: "Google Sign-In failed.")
+                    }
+                }
+            }
+        }
+    }
+
+    fun handleGoogleOAuthRedirect(uri: Uri) {
+        viewModelScope.launch {
+            app.googleAuthManager.handleOAuthRedirect(uri)
+        }
+    }
+
+    suspend fun requestNativeGoogleSignIn(providerId: String): com.rizzwise.app.engine.auth.NativeAuthStep {
+        val step = app.googleAuthManager.requestNativeAuthorization(providerId)
+        if (step is com.rizzwise.app.engine.auth.NativeAuthStep.Success) {
+            applyGoogleOAuthTokensToProvider(providerId, step.tokens)
+        }
+        return step
+    }
+
+    suspend fun handleNativeGoogleSignInResult(
+        providerId: String,
+        intent: android.content.Intent?
+    ): Result<com.rizzwise.app.data.security.GoogleOAuthTokens> {
+        val result = app.googleAuthManager.handleNativeAuthorizationIntent(providerId, intent)
+        result.onSuccess { tokens ->
+            applyGoogleOAuthTokensToProvider(providerId, tokens)
+        }
+        return result
+    }
+
+    fun launchBrowserGoogleOAuth(
+        context: android.content.Context,
+        providerId: String,
+        clientId: String
+    ): Result<Unit> {
+        return app.googleAuthManager.launchBrowserOAuth(context, providerId, clientId)
+    }
+
+    fun getConfiguredGoogleOAuthClientId(): String {
+        return app.googleAuthManager.getConfiguredClientId()
+    }
+
+    fun signOutGoogleAccount(providerId: String) {
+        viewModelScope.launch {
+            app.googleAuthManager.signOut(providerId)
+            val providers = app.providerRepository.getProviders()
+            val target = providers.firstOrNull { it.id == providerId } ?: return@launch
+            val updated = target.copy(
+                hasGoogleOAuth = false,
+                oauthExpiresAtMs = 0L,
+                accountEmail = null,
+                authMode = if (target.apiKey.isNotBlank()) AuthMode.BYOK else AuthMode.SERVICE_ACCOUNT,
+                isConnected = target.apiKey.isNotBlank()
+            )
+            app.providerRepository.saveProvider(updated)
+            observeActiveProvider()
+        }
+    }
+
+    private suspend fun applyGoogleOAuthTokensToProvider(
+        providerId: String,
+        tokens: com.rizzwise.app.data.security.GoogleOAuthTokens
+    ) {
+        val providers = app.providerRepository.getProviders()
+        val target = providers.firstOrNull { it.id == providerId } ?: return
+        val updated = target.copy(
+            authMode = AuthMode.GOOGLE_OAUTH,
+            accountEmail = tokens.accountEmail ?: target.accountEmail,
+            hasGoogleOAuth = true,
+            oauthExpiresAtMs = tokens.expiresAtMs,
+            isConnected = true,
+            isEnabled = true,
+            isDefault = true
+        )
+        app.providerRepository.saveProvider(updated)
+        app.providerRepository.setDefaultProvider(updated.id)
+        observeActiveProvider()
+        _uiState.update {
+            it.copy(
+                successMessage = "Signed in with Google (${tokens.accountEmail ?: "Connected"})",
+                errorMessage = null
+            )
+        }
     }
 
     fun completeOnboarding() {

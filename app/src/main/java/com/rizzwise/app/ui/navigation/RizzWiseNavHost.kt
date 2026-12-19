@@ -123,12 +123,18 @@ fun RizzWiseNavHost(
         }
 
         composable(Routes.PROVIDERS) {
+            val context = LocalContext.current
             ProviderConfigScreen(
                 providers = providers,
+                initialOAuthClientId = viewModel.getConfiguredGoogleOAuthClientId(),
                 onSaveProvider = { config -> viewModel.saveProvider(config) },
                 onSetDefaultProvider = { id -> viewModel.setDefaultProvider(id) },
                 onDeleteProvider = { id -> viewModel.deleteProvider(id) },
                 onTestConnection = { config -> viewModel.testProviderConnection(config) },
+                onRequestNativeGoogleSignIn = { id -> viewModel.requestNativeGoogleSignIn(id) },
+                onHandleNativeGoogleResult = { id, intent -> viewModel.handleNativeGoogleSignInResult(id, intent) },
+                onLaunchBrowserGoogleOAuth = { id, clientId -> viewModel.launchBrowserGoogleOAuth(context, id, clientId) },
+                onSignOutGoogle = { id -> viewModel.signOutGoogleAccount(id) },
                 onNavigateBack = { navController.popBackStack() }
             )
         }

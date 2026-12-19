@@ -22,11 +22,13 @@ android {
         applicationId = "com.rizzwise.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.6.2"
+        versionCode = 11
+        versionName = "1.7.0"
 
         buildConfigField("String", "GIT_COMMIT_HASH", "\"${getGitCommitHash()}\"")
         buildConfigField("Long", "BUILD_TIME", "${System.currentTimeMillis()}L")
+        val googleOauthClientId = (project.findProperty("GOOGLE_OAUTH_CLIENT_ID") as? String) ?: ""
+        buildConfigField("String", "GOOGLE_OAUTH_CLIENT_ID", "\"$googleOauthClientId\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -85,8 +87,10 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
 
-    // OCR Engine (On-device Google ML Kit)
+    // OCR Engine (On-device Google ML Kit) & Google Account OAuth
     implementation(libs.play.services.mlkit.text.recognition)
+    implementation(libs.play.services.auth)
+    implementation(libs.androidx.browser)
 
     // Networking & Serialization
     implementation(libs.okhttp)
