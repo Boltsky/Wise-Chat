@@ -156,6 +156,24 @@ class RizzWiseViewModel(application: Application) : AndroidViewModel(application
         return app.googleAuthManager.getConfiguredClientId()
     }
 
+    fun clearProviderApiKey(providerId: String) {
+        viewModelScope.launch {
+            app.secureStorage.removeApiKey(providerId)
+            val providers = app.providerRepository.getProviders()
+            val target = providers.firstOrNull { it.id == providerId } ?: return@launch
+            val updated = target.copy(
+                apiKey = "",
+                authMode = if (target.hasGoogleOAuth) AuthMode.GOOGLE_OAUTH else AuthMode.BYOK,
+                isConnected = target.hasGoogleOAuth
+            )
+            app.providerRepository.saveProvider(updated)
+            observeActiveProvider()
+            _uiState.update {
+                it.copy(successMessage = "Removed API key for ${target.name}.")
+            }
+        }
+    }
+
     fun signOutGoogleAccount(providerId: String) {
         viewModelScope.launch {
             app.googleAuthManager.signOut(providerId)

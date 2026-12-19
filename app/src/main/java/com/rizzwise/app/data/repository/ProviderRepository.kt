@@ -108,9 +108,11 @@ class ProviderRepository(
         val current = getProviders().toMutableList()
         val index = current.indexOfFirst { it.id == config.id }
 
-        // Securely persist API key or service account token
+        // Securely persist or delete API key / service account token
         if (config.apiKey.isNotBlank()) {
             secureStorage.saveApiKey(config.id, config.apiKey)
+        } else {
+            secureStorage.removeApiKey(config.id)
         }
 
         val updatedConfig = if (config.isDefault) {

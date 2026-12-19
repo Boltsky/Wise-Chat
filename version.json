@@ -1,13 +1,13 @@
 {
-  "versionCode": 11,
-  "versionName": "1.7.0",
-  "commitSha": "d5d00b1",
-  "releaseTitle": "v1.7.0 - Google Account Sign-In & 429 Quota Failover",
-  "releaseNotes": "• Added Sign in with Google Account (OAuth 2.0) for Gemini AI generations alongside API keys\n• Supports 1-tap Play Services Google Sign-In and Browser OAuth 2.0 (PKCE) with silent token refresh\n• Automatic 429 quota failover between your signed-in Google Account and backup API key (plus secondary providers)",
+  "versionCode": 12,
+  "versionName": "1.7.1",
+  "commitSha": "c8518e8",
+  "releaseTitle": "v1.7.1 - Simplified Google/API Key Connect Dialog & API Key Deletion Fix",
+  "releaseNotes": "• Fixed API key deletion: clearing or deleting an API key now properly removes it from encrypted storage\n• Added 1-tap 'Delete Key' and 'Delete Saved API Key' buttons in AI Accounts & BYOK\n• Simplified Connect Google Gemini dialog into a clean 2-tab switcher (Google Account | API Key)\n• Replaced raw UNREGISTERED_ON_API_CONSOLE error with automatic Browser OAuth fallback & guided Client ID setup",
   "downloadUrl": "https://boltsky-release-hub.vercel.app/releases/rizzwise/rizzwise-release.apk",
   "backupDownloadUrl": "https://github.com/Boltsky/Wise-Chat/raw/main/apk/rizzwise-release.apk",
   "githubReleaseUrl": "https://github.com/Boltsky/Wise-Chat",
   "forceUpdate": false,
   "minSupportedVersionCode": 1,
-  "publishedAt": "2026-12-19T05:50:00Z"
+  "publishedAt": "2026-12-19T06:45:00Z"
 }

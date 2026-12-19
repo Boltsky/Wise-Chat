@@ -135,6 +135,7 @@ fun RizzWiseNavHost(
                 onHandleNativeGoogleResult = { id, intent -> viewModel.handleNativeGoogleSignInResult(id, intent) },
                 onLaunchBrowserGoogleOAuth = { id, clientId -> viewModel.launchBrowserGoogleOAuth(context, id, clientId) },
                 onSignOutGoogle = { id -> viewModel.signOutGoogleAccount(id) },
+                onClearApiKey = { id -> viewModel.clearProviderApiKey(id) },
                 onNavigateBack = { navController.popBackStack() }
             )
         }

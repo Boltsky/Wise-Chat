@@ -32,6 +32,7 @@ import kotlin.coroutines.resume
 sealed class NativeAuthStep {
     data class Success(val tokens: GoogleOAuthTokens) : NativeAuthStep()
     data class NeedsResolution(val pendingIntent: PendingIntent) : NativeAuthStep()
+    data class NeedsBrowserFallback(val reason: String, val hasConfiguredClientId: Boolean) : NativeAuthStep()
     data class Error(val message: String) : NativeAuthStep()
 }
 
@@ -106,9 +107,21 @@ class GoogleAuthManager(
                 },
                 onFailure = { ex ->
                     Log.w(TAG, "Native Google Auth failed: ${ex.message}", ex)
-                    NativeAuthStep.Error(
-                        ex.localizedMessage ?: "Google Play Services sign-in unavailable on this build. Use Browser OAuth (PKCE) with an OAuth Client ID."
-                    )
+                    val rawMsg = ex.message.orEmpty()
+                    val isUnregistered = rawMsg.contains("UNREGISTERED_ON_API_CONSOLE", ignoreCase = true) ||
+                        rawMsg.contains("DEVELOPER_ERROR", ignoreCase = true) ||
+                        rawMsg.contains("10:") ||
+                        rawMsg.contains("8:")
+                    if (isUnregistered) {
+                        NativeAuthStep.NeedsBrowserFallback(
+                            reason = "1-tap Google Sign-In requires a registered OAuth Client ID. Enter your OAuth Client ID below to sign in via browser, or use a Gemini API key.",
+                            hasConfiguredClientId = getConfiguredClientId().isNotBlank()
+                        )
+                    } else {
+                        NativeAuthStep.Error(
+                            ex.localizedMessage ?: "Google Sign-In unavailable. Try Browser OAuth or a Gemini API key."
+                        )
+                    }
                 }
             )
         } catch (e: Exception) {

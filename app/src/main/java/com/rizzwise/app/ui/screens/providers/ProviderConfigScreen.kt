@@ -50,6 +50,7 @@ fun ProviderConfigScreen(
     onHandleNativeGoogleResult: suspend (String, Intent?) -> Result<GoogleOAuthTokens> = { _, _ -> Result.failure(IllegalStateException("Unavailable")) },
     onLaunchBrowserGoogleOAuth: (String, String) -> Result<Unit> = { _, _ -> Result.failure(IllegalStateException("Unavailable")) },
     onSignOutGoogle: (String) -> Unit = {},
+    onClearApiKey: (String) -> Unit = {},
     onNavigateBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -392,6 +393,16 @@ fun ProviderConfigScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.End
                                 ) {
+                                    if (config.apiKey.isNotBlank()) {
+                                        TextButton(
+                                            onClick = { onClearApiKey(config.id) },
+                                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                                        ) {
+                                            Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Delete Key")
+                                        }
+                                    }
                                     TextButton(
                                         onClick = {
                                             isTesting = true
@@ -421,9 +432,13 @@ fun ProviderConfigScreen(
     if (connectingProvider != null) {
         val target = connectingProvider!!
         var apiKeyOrToken by remember(target.id) { mutableStateOf(target.apiKey) }
-        var accountEmail by remember(target.id) { mutableStateOf(target.accountEmail ?: "") }
         var oauthClientId by remember(target.id) { mutableStateOf(initialOAuthClientId) }
-        var showBrowserPkce by remember(target.id) { mutableStateOf(false) }
+        var showClientIdInput by remember(target.id) { mutableStateOf(false) }
+        var authTab by remember(target.id) {
+            mutableStateOf(
+                if (target.type == ProviderType.GEMINI && (target.hasGoogleOAuth || target.apiKey.isBlank())) 0 else 1
+            )
+        }
         var isVerifying by remember { mutableStateOf(false) }
         var connectionError by remember { mutableStateOf<String?>(null) }
 
@@ -454,166 +469,202 @@ fun ProviderConfigScreen(
             title = { Text("Connect ${target.name}") },
             text = {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (target.type == ProviderType.GEMINI) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            SegmentedButton(
+                                selected = authTab == 0,
+                                onClick = {
+                                    authTab = 0
+                                    connectionError = null
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
                             ) {
-                                Text(
-                                    text = if (target.hasGoogleOAuth) {
-                                        "Google Account: ${target.accountEmail ?: "Signed In"}"
-                                    } else {
-                                        "Sign in with Google Account"
-                                    },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    text = "Use your Google account for Gemini AI generations—or keep both Google Sign-In and an API key for automatic 429 quota failover.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Text("Google Account", fontSize = 12.sp)
+                            }
+                            SegmentedButton(
+                                selected = authTab == 1,
+                                onClick = {
+                                    authTab = 1
+                                    connectionError = null
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+                            ) {
+                                Text("API Key", fontSize = 12.sp)
+                            }
+                        }
+                    }
 
+                    if (target.type == ProviderType.GEMINI && authTab == 0) {
+                        if (target.hasGoogleOAuth) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Button(
-                                        onClick = {
-                                            isVerifying = true
-                                            connectionError = null
-                                            coroutineScope.launch {
-                                                when (val step = onRequestNativeGoogleSignIn(target.id)) {
-                                                    is NativeAuthStep.Success -> {
-                                                        isVerifying = false
-                                                        connectingProvider = null
-                                                    }
-                                                    is NativeAuthStep.NeedsResolution -> {
-                                                        isVerifying = false
-                                                        val req = IntentSenderRequest.Builder(step.pendingIntent.intentSender).build()
-                                                        googleAuthLauncher.launch(req)
-                                                    }
-                                                    is NativeAuthStep.Error -> {
-                                                        isVerifying = false
-                                                        showBrowserPkce = true
-                                                        connectionError = step.message
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        enabled = !isVerifying,
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(Icons.Default.AccountCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(if (target.hasGoogleOAuth) "Switch Google" else "Sign in with Google", fontSize = 12.sp)
-                                    }
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Signed in as ${target.accountEmail ?: "Google Account"}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "Sign in with your Google account to generate Gemini replies—or switch to the API Key tab for a 10-second AI Studio key.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
 
-                                    if (target.hasGoogleOAuth) {
-                                        OutlinedButton(
-                                            onClick = {
-                                                onSignOutGoogle(target.id)
-                                                connectingProvider = null
-                                            },
-                                            shape = RoundedCornerShape(10.dp)
-                                        ) {
-                                            Text("Sign Out", fontSize = 12.sp)
+                        Button(
+                            onClick = {
+                                isVerifying = true
+                                connectionError = null
+                                coroutineScope.launch {
+                                    when (val step = onRequestNativeGoogleSignIn(target.id)) {
+                                        is NativeAuthStep.Success -> {
+                                            isVerifying = false
+                                            connectingProvider = null
+                                        }
+                                        is NativeAuthStep.NeedsResolution -> {
+                                            isVerifying = false
+                                            val req = IntentSenderRequest.Builder(step.pendingIntent.intentSender).build()
+                                            googleAuthLauncher.launch(req)
+                                        }
+                                        is NativeAuthStep.NeedsBrowserFallback -> {
+                                            isVerifying = false
+                                            if (step.hasConfiguredClientId) {
+                                                val launchRes = onLaunchBrowserGoogleOAuth(target.id, oauthClientId)
+                                                launchRes.onFailure { ex ->
+                                                    showClientIdInput = true
+                                                    connectionError = ex.localizedMessage ?: "Unable to open Google sign-in"
+                                                }
+                                            } else {
+                                                showClientIdInput = true
+                                                connectionError = step.reason
+                                            }
+                                        }
+                                        is NativeAuthStep.Error -> {
+                                            isVerifying = false
+                                            connectionError = step.message
                                         }
                                     }
                                 }
+                            },
+                            enabled = !isVerifying,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.AccountCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(if (target.hasGoogleOAuth) "Switch Google Account" else "Sign in with Google")
+                        }
 
-                                TextButton(
-                                    onClick = { showBrowserPkce = !showBrowserPkce },
-                                    contentPadding = PaddingValues(0.dp)
-                                ) {
-                                    Text(
-                                        text = if (showBrowserPkce) "Hide Browser OAuth (PKCE)" else "Use Browser OAuth (Custom Client ID)",
-                                        fontSize = 11.sp
-                                    )
-                                }
-
-                                if (showBrowserPkce) {
-                                    OutlinedTextField(
-                                        value = oauthClientId,
-                                        onValueChange = { oauthClientId = it },
-                                        label = { Text("Google OAuth Client ID") },
-                                        placeholder = { Text("xxxx.apps.googleusercontent.com") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    OutlinedButton(
-                                        onClick = {
-                                            connectionError = null
-                                            val launchRes = onLaunchBrowserGoogleOAuth(target.id, oauthClientId)
-                                            launchRes.onFailure { ex ->
-                                                connectionError = ex.localizedMessage ?: "Unable to open Google sign-in"
-                                            }
-                                        },
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Sign in via Browser (PKCE)", fontSize = 12.sp)
-                                    }
-                                }
+                        if (target.hasGoogleOAuth) {
+                            OutlinedButton(
+                                onClick = {
+                                    onSignOutGoogle(target.id)
+                                    connectingProvider = null
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Sign Out Google Account", color = MaterialTheme.colorScheme.error)
                             }
                         }
 
-                        HorizontalDivider()
+                        if (showClientIdInput) {
+                            OutlinedTextField(
+                                value = oauthClientId,
+                                onValueChange = { oauthClientId = it },
+                                label = { Text("Google OAuth Client ID") },
+                                placeholder = { Text("xxxx.apps.googleusercontent.com") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://console.cloud.google.com/apis/credentials"))
+                                        context.startActivity(intent)
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Get Client ID", fontSize = 11.sp)
+                                }
+                                Button(
+                                    onClick = {
+                                        connectionError = null
+                                        val launchRes = onLaunchBrowserGoogleOAuth(target.id, oauthClientId)
+                                        launchRes.onFailure { ex ->
+                                            connectionError = ex.localizedMessage ?: "Unable to open Google sign-in"
+                                        }
+                                    },
+                                    enabled = oauthClientId.isNotBlank(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Browser Sign-In", fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(portalUrl))
+                                context.startActivity(intent)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Get ${target.name} API Key")
+                        }
+
+                        OutlinedTextField(
+                            value = apiKeyOrToken,
+                            onValueChange = { apiKeyOrToken = it },
+                            label = { Text("API Key") },
+                            modifier = Modifier.fillMaxWidth(),
+                            placeholder = { Text("Paste API key") },
+                            trailingIcon = {
+                                if (apiKeyOrToken.isNotBlank()) {
+                                    IconButton(onClick = { apiKeyOrToken = "" }) {
+                                        Icon(Icons.Default.Clear, contentDescription = "Clear key")
+                                    }
+                                }
+                            }
+                        )
+
+                        if (target.apiKey.isNotBlank()) {
+                            TextButton(
+                                onClick = {
+                                    onClearApiKey(target.id)
+                                    apiKeyOrToken = ""
+                                    connectingProvider = null
+                                },
+                                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                            ) {
+                                Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Delete Saved API Key")
+                            }
+                        }
                     }
-
-                    Text(
-                        text = if (target.type == ProviderType.GEMINI) {
-                            "Optional Backup API Key (used if Google quota hits 429 or instead of Google Sign-In):"
-                        } else {
-                            "Sign in or authenticate with your ${target.name} account to enable intelligent reply generation."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    // 1-tap web portal launcher
-                    OutlinedButton(
-                        onClick = {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(portalUrl))
-                            context.startActivity(intent)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Open ${target.name} Account Portal")
-                    }
-
-                    OutlinedTextField(
-                        value = apiKeyOrToken,
-                        onValueChange = { apiKeyOrToken = it },
-                        label = { Text("Account API Key / Service Token") },
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("Paste account key or token") }
-                    )
-
-                    OutlinedTextField(
-                        value = accountEmail,
-                        onValueChange = { accountEmail = it },
-                        label = { Text("Account Email / Name (Optional)") },
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("e.g. user@gmail.com") }
-                    )
 
                     if (connectionError != null) {
                         Text(
@@ -625,49 +676,57 @@ fun ProviderConfigScreen(
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        isVerifying = true
-                        connectionError = null
-                        val targetModel = if (target.type == ProviderType.GEMINI && (target.model.contains("1.5") || target.model.contains("2.0"))) {
-                            "gemini-flash-lite-latest"
-                        } else target.model
+                if (target.type != ProviderType.GEMINI || authTab == 1) {
+                    Button(
+                        onClick = {
+                            isVerifying = true
+                            connectionError = null
+                            val cleanedKey = apiKeyOrToken.trim()
+                            val targetModel = if (target.type == ProviderType.GEMINI && (target.model.contains("1.5") || target.model.contains("2.0"))) {
+                                "gemini-flash-lite-latest"
+                            } else target.model
 
-                        val updated = target.copy(
-                            apiKey = apiKeyOrToken.trim(),
-                            accountEmail = accountEmail.trim().ifBlank { null },
-                            model = targetModel,
-                            authMode = AuthMode.SERVICE_ACCOUNT,
-                            isConnected = apiKeyOrToken.isNotBlank(),
-                            isDefault = true
-                        )
+                            val updated = target.copy(
+                                apiKey = cleanedKey,
+                                model = targetModel,
+                                authMode = if (cleanedKey.isBlank() && target.hasGoogleOAuth) AuthMode.GOOGLE_OAUTH else AuthMode.BYOK,
+                                isConnected = cleanedKey.isNotBlank() || target.hasGoogleOAuth,
+                                isDefault = true
+                            )
 
-                        coroutineScope.launch {
-                            val test = onTestConnection(updated)
-                            isVerifying = false
-                            if (test.isSuccess || apiKeyOrToken.isNotBlank()) {
-                                onSaveProvider(updated)
-                                onSetDefaultProvider(updated.id)
-                                connectingProvider = null
-                            } else {
-                                connectionError = test.message
+                            coroutineScope.launch {
+                                if (cleanedKey.isBlank()) {
+                                    isVerifying = false
+                                    onClearApiKey(target.id)
+                                    connectingProvider = null
+                                } else {
+                                    val test = onTestConnection(updated)
+                                    isVerifying = false
+                                    if (test.isSuccess) {
+                                        onSaveProvider(updated)
+                                        onSetDefaultProvider(updated.id)
+                                        connectingProvider = null
+                                    } else {
+                                        connectionError = test.message
+                                    }
+                                }
                             }
+                        },
+                        enabled = (apiKeyOrToken.isNotBlank() || target.apiKey.isNotBlank()) && !isVerifying
+                    ) {
+                        if (isVerifying) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Verifying...")
+                        } else {
+                            Text(if (apiKeyOrToken.isBlank() && target.apiKey.isNotBlank()) "Delete Key" else "Save & Activate")
                         }
-                    },
-                    enabled = apiKeyOrToken.isNotBlank() && !isVerifying
-                ) {
-                    if (isVerifying) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Verifying...")
-                    } else {
-                        Text("Connect & Activate")
                     }
                 }
             },
             dismissButton = {
                 TextButton(onClick = { connectingProvider = null }) {
-                    Text("Cancel")
+                    Text("Close")
                 }
             }
         )
